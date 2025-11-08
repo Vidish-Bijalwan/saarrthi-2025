@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MANTRAEYE - Eye Tracking Viewer</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            min-height: 100vh;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        
+        .header h1 {
+            font-size: 2.5em;
+            margin: 0;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        
+        .status {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            gap: 20px;
+        }
+        
+        .status-card {
+            background: rgba(255,255,255,0.1);
+            padding: 15px;
+            border-radius: 10px;
+            flex: 1;
+            text-align: center;
+            backdrop-filter: blur(10px);
+        }
+        
+        .gaze-display {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        
+        .gaze-canvas {
+            background: rgba(255,255,255,0.9);
+            border-radius: 10px;
+            position: relative;
+            aspect-ratio: 16/9;
+        }
+        
+        #gazeCanvas {
+            width: 100%;
+            height: 100%;
+            border-radius: 10px;
+        }
+        
+        .data-panel {
+            background: rgba(255,255,255,0.1);
+            padding: 20px;
+            border-radius: 10px;
+            backdrop-filter: blur(10px);
+        }
+        
+        .data-row {
+            display: flex;
+            justify-content: space-between;
+            margin: 10px 0;
+            padding: 8px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 5px;
+        }
+        
+        .controls {
+            text-align: center;
+            margin-top: 20px;
+        }
+        
+        .btn {
+            background: rgba(255,255,255,0.2);
+            border: 2px solid rgba(255,255,255,0.3);
+            color: white;
+            padding: 10px 20px;
+            margin: 0 10px;
+            border-radius: 25px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        .btn:hover {
+            background: rgba(255,255,255,0.3);
+            transform: translateY(-2px);
+        }
+        
+        .connected {
+            color: #4CAF50;
+        }
+        
+        .disconnected {
+            color: #f44336;
+        }
+        
+        .gaze-dot {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            background: #ff4444;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            transition: all 0.1s ease;
+            box-shadow: 0 0 10px rgba(255, 68, 68, 0.5);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔮 MANTRAEYE</h1>
+            <p>Real-time Eye Tracking Visualization</p>
+        </div>
+        
+        <div class="status">
+            <div class="status-card">
+                <h3>Connection Status</h3>
+                <p id="connectionStatus" class="disconnected">Disconnected</p>
+            </div>
+            <div class="status-card">
+                <h3>Frame Rate</h3>
+                <p id="frameRate">0 FPS</p>
+            </div>
+            <div class="status-card">
+                <h3>Data Points</h3>
+                <p id="dataCount">0</p>
+            </div>
+        </div>
+        
+        <div class="gaze-display">
+            <div class="gaze-canvas">
+                <canvas id="gazeCanvas" width="640" height="360"></canvas>
+                <div id="gazeDot" class="gaze-dot" style="display: none;"></div>
+            </div>
+            
+            <div class="data-panel">
+                <h3>📊 Live Gaze Data</h3>
+                <div class="data-row">
+                    <span>Gaze X:</span>
+                    <span id="gazeX">0.00</span>
+                </div>
+                <div class="data-row">
+                    <span>Gaze Y:</span>
+                    <span id="gazeY">0.00</span>
+                </div>
+                <div class="data-row">
+                    <span>Left Iris:</span>
+                    <span id="leftIris">(0, 0)</span>
+                </div>
+                <div class="data-row">
+                    <span>Right Iris:</span>
+                    <span id="rightIris">(0, 0)</span>
+                </div>
+                <div class="data-row">
+                    <span>Timestamp:</span>
+                    <span id="timestamp">-</span>
+                </div>
+            </div>
+        </div>
+        
+        <div class="controls">
+            <button class="btn" onclick="connect()">Connect</button>
+            <button class="btn" onclick="disconnect()">Disconnect</button>
+            <button class="btn" onclick="clearData()">Clear Data</button>
+            <button class="btn" onclick="exportData()">Export Data</button>
+        </div>
+    </div>
+
+    <script>
+        let ws = null;
+        let gazeData = [];
+        let frameCount = 0;
+        let lastFrameTime = Date.now();
+        
+        const canvas = document.getElementById('gazeCanvas');
+        const ctx = canvas.getContext('2d');
+        const gazeDot = document.getElementById('gazeDot');
+        
+        // Initialize canvas
+        function initCanvas() {
+            ctx.fillStyle = '#f0f0f0';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw crosshairs
+            ctx.strokeStyle = '#ccc';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.moveTo(0, canvas.height / 2);
+            ctx.lineTo(canvas.width, canvas.height / 2);
+            ctx.stroke();
+            
+            // Draw center point
+            ctx.fillStyle = '#666';
+            ctx.beginPath();
+            ctx.arc(canvas.width / 2, canvas.height / 2, 3, 0, 2 * Math.PI);
+            ctx.fill();
+        }
+        
+        function connect() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                return;
+            }
+            
+            ws = new WebSocket('ws://localhost:8765');
+            
+            ws.onopen = function() {
+                document.getElementById('connectionStatus').textContent = 'Connected';
+                document.getElementById('connectionStatus').className = 'connected';
+                console.log('Connected to MANTRAEYE');
+            };
+            
+            ws.onmessage = function(event) {
+                try {
+                    const data = JSON.parse(event.data);
+                    updateGazeData(data);
+                } catch (e) {
+                    console.error('Error parsing gaze data:', e);
+                }
+            };
+            
+            ws.onclose = function() {
+                document.getElementById('connectionStatus').textContent = 'Disconnected';
+                document.getElementById('connectionStatus').className = 'disconnected';
+                console.log('Disconnected from MANTRAEYE');
+            };
+            
+            ws.onerror = function(error) {
+                console.error('WebSocket error:', error);
+                document.getElementById('connectionStatus').textContent = 'Error';
+                document.getElementById('connectionStatus').className = 'disconnected';
+            };
+        }
+        
+        function disconnect() {
+            if (ws) {
+                ws.close();
+            }
+        }
+        
+        function updateGazeData(data) {
+            gazeData.push(data);
+            
+            // Update UI elements
+            document.getElementById('gazeX').textContent = data.gaze_x.toFixed(3);
+            document.getElementById('gazeY').textContent = data.gaze_y.toFixed(3);
+            document.getElementById('leftIris').textContent = `(${data.left_iris[0]}, ${data.left_iris[1]})`;
+            document.getElementById('rightIris').textContent = `(${data.right_iris[0]}, ${data.right_iris[1]})`;
+            document.getElementById('timestamp').textContent = new Date(data.timestamp * 1000).toLocaleTimeString();
+            document.getElementById('dataCount').textContent = gazeData.length;
+            
+            // Update frame rate
+            frameCount++;
+            const now = Date.now();
+            if (now - lastFrameTime > 1000) {
+                const fps = frameCount / ((now - lastFrameTime) / 1000);
+                document.getElementById('frameRate').textContent = `${fps.toFixed(1)} FPS`;
+                frameCount = 0;
+                lastFrameTime = now;
+            }
+            
+            // Update gaze visualization
+            updateGazeVisualization(data);
+            
+            // Limit stored data to last 1000 points
+            if (gazeData.length > 1000) {
+                gazeData = gazeData.slice(-1000);
+            }
+        }
+        
+        function updateGazeVisualization(data) {
+            // Clear and redraw canvas
+            initCanvas();
+            
+            // Draw gaze trail (last 50 points)
+            const trailData = gazeData.slice(-50);
+            ctx.strokeStyle = 'rgba(255, 68, 68, 0.3)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            
+            for (let i = 0; i < trailData.length; i++) {
+                const point = trailData[i];
+                const x = (point.gaze_x + 1) * canvas.width / 2;
+                const y = (point.gaze_y + 1) * canvas.height / 2;
+                
+                if (i === 0) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            ctx.stroke();
+            
+            // Draw current gaze point
+            const x = (data.gaze_x + 1) * canvas.width / 2;
+            const y = (data.gaze_y + 1) * canvas.height / 2;
+            
+            ctx.fillStyle = '#ff4444';
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, 2 * Math.PI);
+            ctx.fill();
+            
+            // Update floating dot position
+            gazeDot.style.left = x + 'px';
+            gazeDot.style.top = y + 'px';
+            gazeDot.style.display = 'block';
+        }
+        
+        function clearData() {
+            gazeData = [];
+            document.getElementById('dataCount').textContent = '0';
+            initCanvas();
+            gazeDot.style.display = 'none';
+        }
+        
+        function exportData() {
+            if (gazeData.length === 0) {
+                alert('No data to export');
+                return;
+            }
+            
+            const dataStr = JSON.stringify(gazeData, null, 2);
+            const dataBlob = new Blob([dataStr], {type: 'application/json'});
+            const url = URL.createObjectURL(dataBlob);
+            
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `mantraeye_data_${new Date().toISOString().slice(0, 19)}.json`;
+            link.click();
+            
+            URL.revokeObjectURL(url);
+        }
+        
+        // Initialize
+        initCanvas();
+        
+        // Auto-connect on page load
+        window.addEventListener('load', function() {
+            setTimeout(connect, 1000);
+        });
+    </script>
+</body>
+</html>
